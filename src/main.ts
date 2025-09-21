@@ -78,6 +78,7 @@ async function createNode() {
   });
 
   await libp2p.start();
+  console.log('✅ Listener Local PeerID:', libp2p.peerId.toString())
   updateStatus('libp2p Node Started. Local Peer ID: ' + libp2p.peerId.toString());
   updatePeers();
 }
