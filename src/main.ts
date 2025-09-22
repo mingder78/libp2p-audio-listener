@@ -3,7 +3,7 @@ import { noise } from '@chainsafe/libp2p-noise';
 import { yamux } from '@chainsafe/libp2p-yamux';
 import { webRTC } from '@libp2p/webrtc';
 import { webSockets } from '@libp2p/websockets';
-import { circuitRelayTransport } from '@libp2p/circuit-relay-v2';
+import { circuitRelayTransport, circuitRelayServer } from '@libp2p/circuit-relay-v2';
 import { identify } from '@libp2p/identify';
 import { multiaddr } from '@multiformats/multiaddr';
 import * as pipe from 'it-pipe';
@@ -33,10 +33,10 @@ function updateStatus(msg) {
 }
 
 // Create libp2p node with WebRTC + Relay support
-async function createNode() {
+async function main() {
   libp2p = await createLibp2p({
     addresses: {
-      listen: ['/webrtc', '/p2p-circuit'] // Listen for relayed WebRTC
+      listen: ['/webrtc', '/p2p-circuit', '/p2p-circuit/webrtc'] // Listen for relayed WebRTC
     },
     transports: [
       webRTC({
@@ -50,17 +50,36 @@ async function createNode() {
     connectionEncrypters: [noise()],
     streamMuxers: [yamux()],
     services: {
-      identify: identify()
+      identify: identify(),
+      relay: circuitRelayServer({
+        reservations: {  // Configures reservation limits (default: unlimited for testing)
+          maxReservations: 50,
+          maxReservationsPerPeer: 10,  // Limits reservations per peer
+          reservationDuration: 300000,
+          reservationTTL: 600000
+        },
+        connections: {  // Limits relayed connections
+          maxIncoming: 100,
+          maxOutgoing: 100,
+          maxPerPeer: 5
+        },
+        // ACL: undefined  // No ACL = accepts reservations from any peer (key for "true" reservations)
+        // For production: ACL: { allow: ['QmSpecificPeerID'] } to restrict
+        metrics: { enabled: true }  // Optional: Enable Prometheus metrics
+      })
     }
   });
 
   // Handle peer connections
   libp2p.addEventListener('peer:connect', (evt) => {
+    console.log('peer:connect')
+    console.log(evt)
     const peerId = evt.detail.toString();
+    console.log('--- listener xxxxx --> 🔗 connected to', peerId)
     updatePeers();
     updateStatus(`Connected to peer: ${peerId}`);
     // On connect, dial audio protocol
-    dialAudioProtocol(peerId);
+    dialAudioProtocol(peerConnection, peerId);
   });
 
   // Custom audio protocol handler (for signaling if needed; audio via RTC)
@@ -105,14 +124,14 @@ connectBtn.addEventListener('click', async () => {
   const remotePeerStr = remotePeerInput.value;
 
   try {
-  const peerId = peerIdFromString(remotePeerStr);
-  console.log('Valid Peer ID:', peerId.toString());
-  const peerId2 = peerIdFromString(remotePeerStr, { decode: base58btc })
+    const peerId = peerIdFromString(remotePeerStr);
+    console.log('Valid Peer ID:', peerId.toString());
+    const peerId2 = peerIdFromString(remotePeerStr, { decode: base58btc })
 
-console.log(peerId2.toString())
-} catch (err) {
-  console.error('Invalid Peer ID:', err);
-}
+    console.log(peerId2.toString())
+  } catch (err) {
+    console.error('Invalid Peer ID:', err);
+  }
   if (!relayMaStr || !remotePeerStr) {
     updateStatus('Enter relay multiaddr and remote peer ID');
     return;
@@ -120,7 +139,7 @@ console.log(peerId2.toString())
 
   try {
     // Dial remote peer via orelay (libp2p auto-reserves relay if needed)
-    let remotePeerMultiAddress = relayMaStr + '/p2p-circuit/p2p/' + remotePeerStr
+    let remotePeerMultiAddress = relayMaStr + '/p2p-circuit/webrtc/p2p/' + remotePeerStr
     console.log(remotePeerMultiAddress)
     await libp2p.dial(multiaddr(remotePeerMultiAddress));
     updateStatus('Dialing remote peer...');
@@ -129,7 +148,7 @@ console.log(peerId2.toString())
     await libp2p.dial(relayMa); // Dial relay for discovery
     updateStatus('Dialed relay');
 
-    } catch (err) {
+  } catch (err) {
     updateStatus('Connection error: ' + err);
   }
 });
@@ -138,28 +157,11 @@ console.log(peerId2.toString())
 async function dialAudioProtocol(peerIdStr) {
   if (!localStream) {
     updateStatus('Start local audio first');
+    console.log('no setup local audio stream first')
     return;
   }
-
+  console.log('asdfasdfasdfasdf')
   try {
-    // Access underlying WebRTC connection (libp2p exposes via connection.newStream)
-    const connection = libp2p.connectionManager.get(peerIdStr); // Get existing conn
-    if (!connection) throw new Error('No connection');
-
-    // Create or get RTCPeerConnection (hybrid: use libp2p conn for signaling, RTC for media)
-    // Note: In full libp2p, WebRTC transport uses internal RTC; here we create a separate one for audio
-    peerConnection = new RTCPeerConnection({
-      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
-    });
-
-    // Add local audio track
-    localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream));
-
-    // Handle remote stream
-    peerConnection.addEventListener('track', (event) => {
-      remoteAudio.srcObject = event.streams[0];
-      updateStatus('Remote audio connected');
-    });
 
     // Signaling via libp2p stream (exchange SDP/ICE)
     const stream = await connection.newStream(AUDIO_PROTOCOL);
@@ -187,4 +189,4 @@ async function dialAudioProtocol(peerIdStr) {
   }
 }
 
-createNode();
+main();
