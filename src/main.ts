@@ -1,3 +1,4 @@
+import './style.css'
 import { createLibp2p } from 'libp2p';
 import { noise } from '@chainsafe/libp2p-noise';
 import { yamux } from '@chainsafe/libp2p-yamux';
@@ -11,6 +12,8 @@ import { fromString as uint8FromString } from 'uint8arrays/from-string';
 import { toString as uint8ToString } from 'uint8arrays/to-string';
 import { peerIdFromString } from '@libp2p/peer-id';
 import { base58btc } from 'multiformats/bases/base58'
+import { createNode, registerSignaling, sendSignal, AUDIO_PROTOCOL } from './lib/webrtc-signal'
+
 
 const app = document.getElementById('app');
 const status = document.getElementById('status');
@@ -25,51 +28,44 @@ const remotePeerInput = document.getElementById('remotePeerId');
 let libp2p;
 let localStream;
 let peerConnection; // Underlying RTCPeerConnection for audio
-const AUDIO_PROTOCOL = '/audio-chat/1.0.0';
 
 // Status updater
 function updateStatus(msg) {
   status.textContent = msg;
 }
 
+// 1. Create PeerConnection (for audio)
+async function createPeerConnection(node: any) {
+  const pc = new RTCPeerConnection()
+
+  // play remote audio
+  const audioEl = document.createElement('audio')
+  audioEl.autoplay = true
+  pc.ontrack = (event) => {
+    audioEl.srcObject = event.streams[0]
+  }
+  document.body.appendChild(audioEl)
+
+  // add microphone track
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+  stream.getTracks().forEach(track => pc.addTrack(track, stream))
+
+  // handle ICE
+  pc.onicecandidate = async (event) => {
+    if (event.candidate) {
+      console.log('📤 ICE candidate', event.candidate)
+      // you’d normally call sendSignal here once you know the remote peer
+      // but leave it empty for now
+    }
+  }
+
+  await registerSignaling(node, pc)
+  return pc
+}
+
 // Create libp2p node with WebRTC + Relay support
 async function main() {
-  libp2p = await createLibp2p({
-    addresses: {
-      listen: ['/webrtc', '/p2p-circuit', '/p2p-circuit/webrtc'] // Listen for relayed WebRTC
-    },
-    transports: [
-      webRTC({
-        rtcConfiguration: {
-          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] // STUN for NAT
-        }
-      }),
-      webSockets(),
-      circuitRelayTransport()
-    ],
-    connectionEncrypters: [noise()],
-    streamMuxers: [yamux()],
-    services: {
-      identify: identify(),
-      relay: circuitRelayServer({
-        reservations: {  // Configures reservation limits (default: unlimited for testing)
-          maxReservations: 50,
-          maxReservationsPerPeer: 10,  // Limits reservations per peer
-          reservationDuration: 300000,
-          reservationTTL: 600000
-        },
-        connections: {  // Limits relayed connections
-          maxIncoming: 100,
-          maxOutgoing: 100,
-          maxPerPeer: 5
-        },
-        // ACL: undefined  // No ACL = accepts reservations from any peer (key for "true" reservations)
-        // For production: ACL: { allow: ['QmSpecificPeerID'] } to restrict
-        metrics: { enabled: true }  // Optional: Enable Prometheus metrics
-      })
-    }
-  });
-
+  libp2p = await createNode()
   // Handle peer connections
   libp2p.addEventListener('peer:connect', (evt) => {
     console.log('peer:connect')
