@@ -7,7 +7,7 @@ import { webSockets } from '@libp2p/websockets';
 import { circuitRelayTransport, circuitRelayServer } from '@libp2p/circuit-relay-v2';
 import { identify } from '@libp2p/identify';
 import { multiaddr } from '@multiformats/multiaddr';
-import * as pipe from 'it-pipe';
+import { pipe } from 'it-pipe';
 import { fromString as uint8FromString } from 'uint8arrays/from-string';
 import { toString as uint8ToString } from 'uint8arrays/to-string';
 import { peerIdFromString } from '@libp2p/peer-id';
@@ -75,24 +75,26 @@ async function main() {
     updatePeers();
     updateStatus(`Connected to peer: ${peerId}`);
     // On connect, dial audio protocol
-    dialAudioProtocol(peerConnection, peerId);
+   // dialAudioProtocol(peerConnection, peerId);
   });
 
-  // Custom audio protocol handler (for signaling if needed; audio via RTC)
-  await libp2p.handle(AUDIO_PROTOCOL, async ({ stream, connection }) => {
-    // Here, you could exchange custom signals, but we use RTC directly
-    pipe(
-      stream,
-      async function* (source) {
-        for await (const msg of source) {
-          console.log('Received audio signal:', uint8ToString(msg.slice(0, msg.length)));
-          // e.g., Handle SDP/ICE if extending signaling
-        }
-      }
-    );
-  });
 
-  await libp2p.start();
+    const pc = new RTCPeerConnection()
+
+  // play remote audio
+  const audioEl = document.createElement('audio')
+  audioEl.autoplay = true
+  pc.ontrack = (event) => {
+    audioEl.srcObject = event.streams[0]
+  }
+  document.body.appendChild(audioEl)
+
+
+  await registerSignaling(libp2p, pc)
+ //   createPeerConnection(libp2p)
+
+
+   await libp2p.start();
   console.log('✅ Listener Local PeerID:', libp2p.peerId.toString())
   updateStatus('libp2p Node Started. Local Peer ID: ' + libp2p.peerId.toString());
   updatePeers();

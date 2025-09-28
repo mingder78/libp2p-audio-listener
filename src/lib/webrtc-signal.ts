@@ -49,29 +49,38 @@ export async function createNode() {
 }
 
 export async function registerSignaling(node: any, pc: RTCPeerConnection) {
-    node.handle(AUDIO_PROTOCOL, async ({ stream }) => {
-        const decoder = new TextDecoder()
-        const reader = stream.getReader()
+  node.handle(AUDIO_PROTOCOL, async ({ stream }) => {
+    console.log('👉💩	💎🦎 ⚒⚒ 🍔💖💨', stream)
+    const reader = stream.getReader()
+    const decoder = new TextDecoder()
 
-        while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            const msg = JSON.parse(decoder.decode(value))
-            console.log('📩 signaling msg', msg)
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const msg = JSON.parse(decoder.decode(value))
+      console.log('📩 signaling msg', msg)
 
-            if (msg.type === 'offer') {
-                await pc.setRemoteDescription(new RTCSessionDescription(msg))
-                const answer = await pc.createAnswer()
-                await pc.setLocalDescription(answer)
-                await sendSignal(node, msg.from, pc.localDescription)
-            } else if (msg.type === 'answer') {
-                await pc.setRemoteDescription(new RTCSessionDescription(msg))
-            } else if (msg.candidate) {
-                await pc.addIceCandidate(msg)
-            }
+      if (msg.type === 'offer') {
+        console.log('📩📩 signaling msg 📩📩 type => ', msg.type)
+        await pc.setRemoteDescription(new RTCSessionDescription(msg))
+        const answer = await pc.createAnswer()
+        await pc.setLocalDescription(answer)
+        await sendSignal(node, msg.from, answer)
+      } else if (msg.type === 'answer') {
+        console.log('📩📩 signaling msg 📩📩 type => ', msg.type)
+        await pc.setRemoteDescription(new RTCSessionDescription(msg))
+      } else if (msg.type === 'candidate') {
+        console.log('📩📩 signaling msg 📩📩 type => ', msg.type)
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(msg.candidate))
+        } catch (e) {
+          console.error('❌ ICE error', e)
         }
-    })
+      }
+    }
+  })
 }
+
 
 export async function sendSignal(node: any, peerId: string, data: any) {
     const { stream } = await node.dialProtocol(peerId, AUDIO_PROTOCOL)
